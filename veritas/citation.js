@@ -12,8 +12,8 @@ export function verifyQuote(quote, content) {
   const c = normalize(content);
   if (!q || q.length < 12) return { verified: false, reason: 'quote_too_short' };
   if (!c) return { verified: false, reason: 'no_retrieved_content' };
-  if (/\.\.\.|…/.test(q)) return { verified: false, reason: 'ellipsis_in_quote' };
   if (c.includes(q)) return { verified: true, method: 'exact', context: surrounding(c, c.indexOf(q), q.length) };
+  if (/\.\.\.|…/.test(q)) return { verified: false, reason: 'ellipsis_in_quote' };
   const loose = s => lower(s).replace(/[^\p{L}\p{N}%]+/gu, ' ').trim();
   const lq = loose(q), lc = loose(c);
   const at = lc.indexOf(lq);

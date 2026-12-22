@@ -78,10 +78,33 @@ export function heuristicStance(claim, e, { now = new Date() } = {}) {
   const nameTokens = new Set(vendorNames(claim).flatMap(n => [n, ...tokens(n)]));
   const claimTokens = tokens(claim.text).filter(t => !nameTokens.has(t) && t !== 'claims' && t !== 'customer');
   const hit = claimTokens.filter(t => lp.includes(t));
-  const relevance = claimTokens.length ? hit.length / claimTokens.length : 0;
+  let relevance = claimTokens.length ? hit.length / claimTokens.length : 0;
   const crit = criticalTerms(claim);
-  const critHit = crit.filter(t => lp.includes(t));
-  const specificity = crit.length ? critHit.length / crit.length : Math.min(1, relevance + 0.2);
+  let critHit = crit.filter(t => lp.includes(t));
+  let specificity = crit.length ? critHit.length / crit.length : Math.min(1, relevance + 0.2);
+  let scorePassage = passage;
+
+  // Bounded context fallback ONLY for verified exact quotes with entity_match:
+  // use surrounding quote_context strictly for relevance/criticalTerms/figure checks,
+  // never for qualifiers or negation (which stay local to e.quote).
+  const canUseContext =
+    e.quote_verified === true &&
+    e.entity_match === true &&
+    typeof e.quote_context === 'string' &&
+    e.quote_context.length > passage.length;
+  if (canUseContext && (relevance < 0.25 || (crit.length > 0 && critHit.length < crit.length))) {
+    const lc = lower(e.quote_context);
+    const ctxHit = claimTokens.filter(t => lc.includes(t));
+    const ctxRelevance = claimTokens.length ? ctxHit.length / claimTokens.length : 0;
+    const ctxCritHit = crit.filter(t => lc.includes(t));
+    if (ctxCritHit.length === crit.length && ctxRelevance >= 0.25) {
+      relevance = ctxRelevance;
+      critHit = ctxCritHit;
+      specificity = 1;
+      scorePassage = e.quote_context;
+      notes.push('context fallback used (verified exact quote)');
+    }
+  }
 
   // Adapter-supplied term lists (e.g. from SaaSLens checks) override token overlap.
   const refuteTerms = claim.qualifiers?.refute_terms ?? [];
@@ -110,7 +133,7 @@ export function heuristicStance(claim, e, { now = new Date() } = {}) {
   }
 
   // Quantities and dates.
-  const num = compareNumbers(claim.text, passage);
+  const num = compareNumbers(claim.text, scorePassage);
   if (num === 'match') notes.push('quantity matches');
   if (num === 'lower') {
     const old = e.publication_date && (now - new Date(e.publication_date)) / (365.25 * 864e5) > 1.5;
@@ -119,7 +142,7 @@ export function heuristicStance(claim, e, { now = new Date() } = {}) {
     else { stance = 'partial'; notes.push('vendor source reports a lower figure'); }
   }
   if (num === 'higher' && claim.qualifiers?.kind === 'self_reported_metric') notes.push('source reports a higher figure');
-  if (claim.claim_type === 'historical' && compareYears(claim.text, passage) === 'differs' && FOUNDING.test(passage)) {
+  if (claim.claim_type === 'historical' && compareYears(claim.text, scorePassage) === 'differs' && FOUNDING.test(passage)) {
     stance = 'refutes'; notes.push('source gives a different founding/start year');
   }
   // A quantity or year in the claim is a key fact: support requires it in the passage.
@@ -128,7 +151,7 @@ export function heuristicStance(claim, e, { now = new Date() } = {}) {
     stance = 'neutral'; notes.push('claimed figure not stated in passage');
   }
   if (stance === 'supports' && ['historical', 'quantitative'].includes(claim.claim_type) &&
-      /\b(?:19|20)\d{2}\b/.test(claim.text) && compareYears(claim.text, passage) !== 'match') {
+      /\b(?:19|20)\d{2}\b/.test(claim.text) && compareYears(claim.text, scorePassage) !== 'match') {
     stance = 'neutral'; notes.push('claimed year not stated in passage');
   }
 
